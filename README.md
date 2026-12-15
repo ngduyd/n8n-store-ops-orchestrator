@@ -140,7 +140,7 @@ Decisions: leads `accepted` (hot), `draft_queued` (warm, queues a `draft_reply` 
 
 ### `sub-inbox-triage` — `workflows/sub-inbox-triage.demo.json`
 
-`When Executed by Another Workflow` → `Triage: Normalize` → `Triage: Classify` → `Triage: Route` (Switch v3 on `classification.intent`) → `Result: Spam`, `Result: Lead`, `Result: Support`, `Result: Billing`, `Result: Other` → `Return Result`. Gates: `triage.normalize`, `triage.classify`, `triage.route`, `triage.result`. Rule order is spam → billing → lead → support → other; lead, support and billing queue a `draft_reply` approval (`draft_queued`), spam and other are `logged` with `log_only`.
+`When Executed by Another Workflow` → `Triage: Normalize` → `Triage: Classify` → `Triage: Route` (Switch v3 on `classification.intent`) → `Result: Spam`, `Result: Lead`, `Result: Support`, `Result: Billing`, `Result: Other` → `Return Result`. Gates: `triage.normalize`, `triage.classify`, `triage.route`, `triage.result`. Classifier precedence (first match wins) is spam → billing → lead → support → other; the Switch then checks its rules in the order spam, lead, support, billing, with `fallbackOutput: 'extra'` feeding `Result: Other`. Lead, support and billing queue a `draft_reply` approval (`draft_queued`), spam and other are `logged` with `log_only`.
 
 ### `sub-feed-monitor` — `workflows/sub-feed-monitor.demo.json`
 
