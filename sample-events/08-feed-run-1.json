@@ -1,0 +1,23 @@
+{
+  "type": "feed",
+  "source": "supplier-feed",
+  "payload": {
+    "source": "supplier-feed",
+    "items": [
+      {
+        "id": "A-100",
+        "title": "Burr grinder restock",
+        "price": 500,
+        "url": "https://example.com/a-100",
+        "updated_at": "2026-12-12T08:00:00Z"
+      },
+      {
+        "id": "A-101",
+        "title": "Pour-over kettle bundle",
+        "price": 300,
+        "url": "https://example.com/a-101",
+        "updated_at": "2026-12-12T08:10:00Z"
+      }
+    ]
+  }
+}

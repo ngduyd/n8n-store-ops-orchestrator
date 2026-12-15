@@ -1,0 +1,12 @@
+{
+  "type": "lead",
+  "source": "website-form",
+  "payload": {
+    "name": "Alex Tran",
+    "email": "alex.tran@example.com",
+    "company": "Northstar Dental",
+    "message": "Hi, we need a quote for automating lead follow-up from our website to HubSpot and Slack. Can we book a demo this week? Budget around $800.",
+    "budget": 800,
+    "source": "website-form"
+  }
+}

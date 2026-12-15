@@ -1,0 +1,45 @@
+{
+  "name": "Store Ops Error Handler (Demo)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a4c00001-0000-4000-8000-000000000001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $json;\nreturn [{json: {\n  timestamp: new Date().toISOString(),\n  workflow: e.workflow?.name || 'unknown',\n  execution_id: e.execution?.id || '',\n  node: e.execution?.lastNodeExecuted || '',\n  error: e.execution?.error?.message || 'unknown'\n}}];"
+      },
+      "id": "a4c00001-0000-4000-8000-000000000002",
+      "name": "Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
