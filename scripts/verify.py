@@ -438,6 +438,72 @@ def checks_feed(h):
     check(u2["decision"] == "no_changes" and u2["data"]["new_count"] == 0, "feed url-only key second no_changes")
 
 
+def checks_report_approval(h):
+    snap = {
+        "stats": {"events_processed": 7, "leads_seen": 2, "approvals_queued": 2},
+        "approvals": {
+            "ap_a": {"approval_id": "ap_a", "status": "pending", "to": "a@example.com", "subject": "S1", "body": "Hello A"},
+            "ap_b": {"approval_id": "ap_b", "status": "pending", "to": "b@example.com", "subject": "S2", "body": "B" * 200},
+            "ap_c": {"approval_id": "ap_c", "status": "rejected", "to": "c@example.com", "subject": "S3", "body": "C"},
+        },
+    }
+    approved_snap = json.loads(json.dumps(snap))
+    approved_snap["approvals"]["ap_a"]["status"] = "approved"
+
+    def send(event_id, typ, payload, snapshot):
+        return h.post_webhook("/webhook/driver-report", {
+            "event_id": event_id,
+            "type": typ,
+            "payload": payload,
+            "snapshot": snapshot,
+            "trace": [],
+        })
+
+    status, a = send("evt_ap_a", "approval", {"approval_id": "ap_a", "decision": "approve"}, snap)
+    check(status == 200 and a["decision"] == "approved_simulated", "approval approve ap_a approved_simulated")
+    check(a["data"]["sent"] is False and a["data"]["status"] == "approved", "approval approve ap_a sent false status approved")
+    check(a["data"]["would_send"]["to"] == "a@example.com", "approval approve ap_a would_send to")
+    check(a["data"]["would_send"]["body_preview"] == "Hello A", "approval approve ap_a body_preview")
+    check(a["data"]["note"] == "demo mode: no email is sent", "approval approve ap_a note")
+    check(a["approval_update"] == {"approval_id": "ap_a", "status": "approved"}, "approval approve ap_a approval_update")
+    check(a["stats_delta"] == {"approvals_approved": 1}, "approval approve ap_a stats_delta")
+    check(a["trace"][-1]["gate"] == "approval.decide", "approval approve ap_a last gate approval.decide")
+
+    _, a2 = send("evt_ap_a_again", "approval", {"approval_id": "ap_a", "decision": "approve"}, approved_snap)
+    check(a2["decision"] == "already_decided", "approval approve ap_a again already_decided")
+    check("approval_update" not in a2 and a2["stats_delta"] == {}, "approval approve ap_a again no update/stats")
+
+    _, b = send("evt_ap_b", "approval", {"approval_id": "ap_b", "decision": "approve"}, snap)
+    check(b["decision"] == "approved_simulated", "approval approve ap_b approved_simulated")
+    check(b["data"]["would_send"]["body_preview"] == "B" * 120, "approval approve ap_b body_preview truncated to 120")
+
+    _, r = send("evt_ap_b_reject", "approval", {"approval_id": "ap_b", "decision": "reject"}, snap)
+    check(r["decision"] == "rejected", "approval reject ap_b rejected")
+    check(r["approval_update"] == {"approval_id": "ap_b", "status": "rejected"}, "approval reject ap_b approval_update")
+    check(r["stats_delta"] == {"approvals_rejected": 1}, "approval reject ap_b stats_delta")
+    check(r["trace"][-1]["gate"] == "approval.decide", "approval reject ap_b last gate approval.decide")
+
+    _, nf = send("evt_ap_zzz", "approval", {"approval_id": "ap_zzz", "decision": "approve"}, snap)
+    check(nf["decision"] == "not_found" and nf["data"]["errors"] == ["unknown_approval"], "approval unknown id not_found")
+    check(nf["stats_delta"] == {} and "approval_update" not in nf, "approval unknown id no update/stats")
+
+    _, inv = send("evt_ap_maybe", "approval", {"approval_id": "ap_a", "decision": "maybe"}, snap)
+    check(inv["decision"] == "invalid_decision" and inv["data"]["errors"] == ["invalid_decision"], "approval invalid decision")
+
+    _, rep = send("evt_report", "report", {}, snap)
+    check(rep["decision"] == "report_ready", "report report_ready")
+    report = rep["data"]["report"]
+    check(report["events_processed"] == 7, "report events_processed 7")
+    check(report["stats"]["leads_seen"] == 2, "report stats leads_seen 2")
+    approvals = dict(report["approvals"])
+    approvals["pending_ids"] = sorted(approvals["pending_ids"])
+    check(approvals == {"queued": 3, "pending": 2, "approved": 0, "rejected": 1, "pending_ids": ["ap_a", "ap_b"]}, "report approvals counts")
+    check(isinstance(report["summary_lines"], list) and len(report["summary_lines"]) > 0, "report summary_lines non-empty")
+    check(isinstance(rep["data"]["summary_text"], str) and rep["data"]["summary_text"] != "", "report summary_text non-empty")
+    check(rep["stats_delta"] == {}, "report stats_delta empty")
+    check(rep["trace"][-1]["gate"] == "report.build", "report last gate report.build")
+
+
 def scenario_subs(h):
     subs = []
     for filename, key in SUB_FILES:
@@ -458,6 +524,8 @@ def scenario_subs(h):
         checks_inbox(h)
     if "feed" in keys:
         checks_feed(h)
+    if "report" in keys:
+        checks_report_approval(h)
 
 
 SCENARIOS["subs"] = scenario_subs
