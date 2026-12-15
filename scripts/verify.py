@@ -398,6 +398,46 @@ def checks_inbox(h):
     check(ot["stats_delta"] == {"messages_seen": 1, "messages_other": 1}, "other stats")
 
 
+def checks_feed(h):
+    status, r1 = h.post_webhook("/webhook/driver-feed", env(sample("08-feed-run-1.json")))
+    check(status == 200 and r1["decision"] == "new_items", "feed run 1 new_items")
+    check(r1["data"]["new_count"] == 2 and r1["data"]["summary"] == "2 new / 2 total", "feed run 1 count/summary")
+    check(r1["stats_delta"] == {"feed_runs": 1, "feed_items_new": 2}, "feed run 1 stats")
+    check(r1["trace"][-1]["gate"] == "feed.result", "feed run 1 last gate feed.result")
+
+    _, r2 = h.post_webhook("/webhook/driver-feed", env(sample("09-feed-run-2.json")))
+    check(r2["decision"] == "new_items" and r2["data"]["new_count"] == 1, "feed run 2 new_count")
+    check(r2["data"]["summary"] == "1 new / 3 total", "feed run 2 summary")
+    check(r2["stats_delta"] == {"feed_runs": 1, "feed_items_new": 1}, "feed run 2 stats")
+
+    _, r3 = h.post_webhook("/webhook/driver-feed", env(sample("10-feed-run-2-again.json")))
+    check(r3["decision"] == "no_changes" and r3["data"]["new_count"] == 0, "feed run 2 again no_changes")
+    check(r3["stats_delta"] == {"feed_runs": 1}, "feed run 2 again stats")
+    result_gate = next(g for g in r3["trace"] if g["gate"] == "feed.result")
+    check(result_gate["note"] == "all items DUPLICATE -> no alert", "feed no changes result note")
+
+    _, dup = h.post_webhook("/webhook/driver-feed", env({"type": "feed", "source": "test", "payload": {
+        "source": "test",
+        "items": [
+            {"id": "Z-1", "title": "Twin", "price": 1, "url": "https://example.com/z"},
+            {"id": "Z-1", "title": "Twin", "price": 1, "url": "https://example.com/z"},
+        ],
+    }}))
+    check(dup["decision"] == "new_items" and dup["data"]["new_count"] == 1, "feed same-run duplicate new_count")
+    dedup_gate = next(g for g in dup["trace"] if g["gate"] == "feed.dedup")
+    check(dedup_gate["note"] == "Z-1:NEW, Z-1:DUPLICATE", "feed same-run duplicate dedup note")
+
+    url_item = {"url": "https://example.com/only-url", "title": "No id"}
+    _, u1 = h.post_webhook("/webhook/driver-feed", env({"type": "feed", "source": "test", "payload": {
+        "source": "test", "items": [url_item],
+    }}))
+    check(u1["decision"] == "new_items" and u1["data"]["new_count"] == 1, "feed url-only key first new")
+    _, u2 = h.post_webhook("/webhook/driver-feed", env({"type": "feed", "source": "test", "payload": {
+        "source": "test", "items": [url_item],
+    }}))
+    check(u2["decision"] == "no_changes" and u2["data"]["new_count"] == 0, "feed url-only key second no_changes")
+
+
 def scenario_subs(h):
     subs = []
     for filename, key in SUB_FILES:
@@ -416,6 +456,8 @@ def scenario_subs(h):
         checks_lead_order(h)
     if "inbox" in keys:
         checks_inbox(h)
+    if "feed" in keys:
+        checks_feed(h)
 
 
 SCENARIOS["subs"] = scenario_subs
