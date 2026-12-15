@@ -17,6 +17,7 @@ OWNER_EMAIL = "demo@example.com"
 OWNER_PASSWORD = "DemoPass1234"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE_DIR = os.path.join(ROOT, "sample-events")
+WORKFLOW_DIR = os.path.join(ROOT, "workflows")
 SAMPLES = [
     "01-lead-hot.json",
     "02-lead-warm.json",
@@ -57,6 +58,22 @@ def flush():
     total = 0
     failures = []
     return m
+
+
+def sample(name):
+    with open(os.path.join(SAMPLE_DIR, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def env(event):
+    return {
+        "event_id": "evt_test",
+        "type": event.get("type"),
+        "source": event.get("source", "test"),
+        "received_at": "2026-12-15T00:00:00Z",
+        "payload": event.get("payload", {}),
+        "trace": [],
+    }
 
 
 class Harness:
@@ -279,6 +296,82 @@ def self_test(image):
         return 1
     print("harness ok")
     return 0
+
+
+SUB_FILES = [
+    ("sub-lead-order-router.demo.json", "lead-order"),
+    ("sub-inbox-triage.demo.json", "inbox"),
+    ("sub-feed-monitor.demo.json", "feed"),
+    ("sub-report-approval.demo.json", "report"),
+]
+
+
+def checks_lead_order(h):
+    status, r = h.post_webhook("/webhook/driver-lead-order", env(sample("01-lead-hot.json")))
+    check(status == 200 and r["decision"] == "accepted", "lead hot accepted")
+    check(r["data"]["route"] == "hot" and r["data"]["action"] == "notify_sales", "lead hot route/action")
+    check(r["stats_delta"] == {"leads_seen": 1, "leads_hot": 1}, "lead hot stats")
+    check([g["gate"] for g in r["trace"]][-2:] == ["lead.dedup", "lead.score_route"], "lead hot gates")
+
+    _, w = h.post_webhook("/webhook/driver-lead-order", env(sample("02-lead-warm.json")))
+    check(w["decision"] == "draft_queued" and w["data"]["route"] == "warm", "lead warm queued")
+    check(w["approval"]["kind"] == "draft_reply" and w["approval"]["to"] == "taylor.morgan@example.com", "warm approval")
+    check(w["approval"]["status"] == "pending" and w["approval"]["subject"], "warm approval pending+subject")
+    check(w["stats_delta"] == {"leads_seen": 1, "leads_warm": 1, "approvals_queued": 1}, "lead warm stats")
+
+    _, d = h.post_webhook("/webhook/driver-lead-order", env(sample("03-lead-duplicate.json")))
+    check(d["decision"] == "duplicate" and d["data"]["action"] == "update_last_seen_only", "lead duplicate")
+    check(d["trace"][-1]["gate"] == "lead.dedup" and d["trace"][-1]["ok"] is False, "duplicate stops at dedup")
+    check(d["stats_delta"] == {"leads_seen": 1, "leads_duplicate": 1}, "lead duplicate stats")
+
+    _, bad = h.post_webhook("/webhook/driver-lead-order",
+        env({"type": "lead", "source": "test", "payload": {"name": "Broken Lead", "email": "not-an-email", "message": "x"}}))
+    check(bad["decision"] == "rejected" and bad["data"]["errors"] == ["invalid_email"], "lead invalid email")
+    check(bad["trace"][-1]["gate"] == "lead.validate" and bad["trace"][-1]["ok"] is False, "lead invalid stops at validate")
+
+    _, n = h.post_webhook("/webhook/driver-lead-order", env(sample("06-order-normal.json")))
+    check(n["decision"] == "accepted" and n["data"]["action"] == "auto_fulfill" and n["data"]["total"] == 70, "order normal")
+    check(n["stats_delta"] == {"orders_seen": 1, "orders_accepted": 1}, "order normal stats")
+    check([g["gate"] for g in n["trace"]][-2:] == ["order.dedup", "order.route"], "order normal gates")
+
+    _, hv = h.post_webhook("/webhook/driver-lead-order", env(sample("07-order-high-value.json")))
+    check(hv["decision"] == "flagged" and hv["data"]["action"] == "notify_ops" and hv["data"]["total"] == 780, "order high value")
+    check(hv["stats_delta"] == {"orders_seen": 1, "orders_high_value": 1}, "order high value stats")
+
+    _, od = h.post_webhook("/webhook/driver-lead-order", env(sample("06-order-normal.json")))
+    check(od["decision"] == "duplicate" and od["data"]["action"] == "ignore", "order duplicate")
+    check(od["trace"][-1]["gate"] == "order.dedup" and od["trace"][-1]["ok"] is False, "order duplicate stops at dedup")
+    check(od["stats_delta"] == {"orders_seen": 1, "orders_duplicate": 1}, "order duplicate stats")
+
+    for payload, err in [
+        ({"order_id": "ORD-9", "items": [{"sku": "X", "qty": 1, "price": 1}], "total": "780"}, "invalid_total"),
+        ({"order_id": "ORD-10", "items": [], "total": 10}, "empty_items"),
+        ({"items": [{"sku": "X", "qty": 1, "price": 1}], "total": 10}, "missing_order_id"),
+    ]:
+        _, o = h.post_webhook("/webhook/driver-lead-order", env({"type": "order", "source": "test", "payload": payload}))
+        check(o["decision"] == "rejected" and o["data"]["errors"] == [err], f"order invalid {err}")
+        check(o["trace"][-1]["gate"] == "order.validate" and o["trace"][-1]["ok"] is False, f"order invalid stops {err}")
+
+
+def scenario_subs(h):
+    subs = []
+    for filename, key in SUB_FILES:
+        path = os.path.join(WORKFLOW_DIR, filename)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            name = json.load(f)["name"]
+        wf_id, version_id = h.import_workflow(path)
+        h.activate(wf_id, version_id)
+        subs.append((key, wf_id, name))
+    for key, wf_id, name in subs:
+        h.make_driver(key, wf_id, name)
+    keys = {key for key, _, _ in subs}
+    if "lead-order" in keys:
+        checks_lead_order(h)
+
+
+SCENARIOS["subs"] = scenario_subs
 
 
 def main(argv=None):

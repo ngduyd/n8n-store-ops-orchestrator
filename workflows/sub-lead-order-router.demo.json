@@ -1,0 +1,194 @@
+{
+  "name": "sub-lead-order-router",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "b2a00001-0000-4000-8000-000000000001",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "kind-order",
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "order",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2a00001-0000-4000-8000-000000000002",
+      "name": "Kind?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $json.payload ?? {};\nconst email = String(payload.email ?? '').trim().toLowerCase();\nconst name = String(payload.name ?? payload.full_name ?? 'Unknown').trim();\nconst message = String(payload.message ?? payload.notes ?? '').trim();\nconst phone = String(payload.phone ?? '').trim();\nconst company = String(payload.company ?? '').trim();\nconst source = String(payload.source ?? $json.source ?? 'unknown').trim();\nconst budget = payload.budget ?? null;\nconst validEmail = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\nconst lead_id = `lead_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;\nconst errors = [];\nif (!validEmail) errors.push('invalid_email');\nif (!message && !name) errors.push('missing_message_or_name');\nconst trace = [\n  ...($json.trace || []),\n  {gate:'lead.validate', ok: errors.length === 0, note: errors.length ? errors.join(',') : 'email valid, payload normalized'}\n];\nconst lead = {lead_id, name, email, phone, company, source, message, budget, received_at: new Date().toISOString()};\nreturn [{json: {valid: errors.length === 0, errors, lead, trace, event_id: $json.event_id, type: $json.type}}];"
+      },
+      "id": "b2a00001-0000-4000-8000-000000000003",
+      "name": "Lead: Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $json.lead;\nconst trace = [...($json.trace || [])];\nconst base = {ok: true, event_id: $json.event_id, type: $json.type};\nif (!$json.valid) {\n  return [{json: {...base, decision: 'rejected', data: {lead_id: lead.lead_id, errors: $json.errors}, stats_delta: {leads_seen: 1, leads_invalid: 1}, trace}}];\n}\nconst store = $getWorkflowStaticData('global');\nstore.seenLeads = store.seenLeads || {};\nconst now = Date.now();\nconst key = lead.email;\nconst last = store.seenLeads[key];\nconst isDuplicate = !!(last && (now - last) < 24*60*60*1000);\nif (!isDuplicate) store.seenLeads[key] = now;\ntrace.push({gate: 'lead.dedup', ok: !isDuplicate, note: isDuplicate ? 'email seen <24h -> duplicate' : 'new email -> continue'});\nif (isDuplicate) {\n  return [{json: {...base, decision: 'duplicate', data: {lead_id: lead.lead_id, action: 'update_last_seen_only', email: lead.email}, stats_delta: {leads_seen: 1, leads_duplicate: 1}, trace}}];\n}\nconst text = `${lead.message} ${lead.company} ${lead.budget ?? ''}`.toLowerCase();\nlet route = 'warm';\nif (/(crypto|casino|loan|backlink|seo package)/.test(text)) route = 'spam';\nelse if (/(budget|quote|pricing|demo|book|buy|urgent|asap|automation|hubspot|crm)/.test(text) || lead.budget) route = 'hot';\nconst action = route === 'hot' ? 'notify_sales' : route === 'warm' ? 'auto_reply' : 'log_only';\nconst summary = `${lead.name} (${lead.email}) from ${lead.source}: ${lead.message.slice(0,90)}`;\ntrace.push({gate: 'lead.score_route', ok: true, note: `matched route=${route} -> action=${action}`});\nif (route === 'hot') {\n  return [{json: {...base, decision: 'accepted', data: {lead_id: lead.lead_id, route, action, summary}, stats_delta: {leads_seen: 1, leads_hot: 1}, trace}}];\n}\nif (route === 'warm') {\n  const approval_id = `ap_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;\n  const approval = {\n    approval_id,\n    kind: 'draft_reply',\n    to: lead.email,\n    subject: 'Thanks for reaching out',\n    body: `Hi ${lead.name},\\n\\nThanks for reaching out. A member of our team will follow up with you shortly.\\n\\nBest regards,\\nStore Ops Team`,\n    status: 'pending',\n    event_id: $json.event_id\n  };\n  return [{json: {...base, decision: 'draft_queued', data: {lead_id: lead.lead_id, route, action, summary}, approval, stats_delta: {leads_seen: 1, leads_warm: 1, approvals_queued: 1}, trace}}];\n}\nreturn [{json: {...base, decision: 'logged', data: {lead_id: lead.lead_id, route: 'spam', action: 'log_only'}, stats_delta: {leads_seen: 1, leads_spam: 1}, trace}}];"
+      },
+      "id": "b2a00001-0000-4000-8000-000000000004",
+      "name": "Lead: Dedup, Score & Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $json.payload ?? {};\nconst order_id = String(payload.order_id ?? '').trim();\nconst items = payload.items;\nconst total = payload.total;\nconst customer = payload.customer ?? {};\nconst currency = String(payload.currency ?? 'USD').trim();\nconst errors = [];\nif (!order_id) errors.push('missing_order_id');\nif (!Array.isArray(items) || items.length === 0) errors.push('empty_items');\nif (typeof total !== 'number' || !isFinite(total) || total <= 0) errors.push('invalid_total');\nconst trace = [\n  ...($json.trace || []),\n  {gate: 'order.validate', ok: errors.length === 0, note: errors.length ? errors.join(',') : 'order payload valid'}\n];\nconst order = {order_id, customer, items: Array.isArray(items) ? items : [], total, currency};\nreturn [{json: {valid: errors.length === 0, errors, order, trace, event_id: $json.event_id, type: $json.type}}];"
+      },
+      "id": "b2a00001-0000-4000-8000-000000000005",
+      "name": "Order: Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const order = $json.order;\nconst trace = [...($json.trace || [])];\nconst base = {ok: true, event_id: $json.event_id, type: $json.type};\nif (!$json.valid) {\n  return [{json: {...base, decision: 'rejected', data: {order_id: order.order_id, errors: $json.errors}, stats_delta: {orders_seen: 1, orders_invalid: 1}, trace}}];\n}\nconst store = $getWorkflowStaticData('global');\nstore.seenOrders = store.seenOrders || {};\nconst key = order.order_id;\nconst isDuplicate = !!store.seenOrders[key];\nif (!isDuplicate) store.seenOrders[key] = true;\ntrace.push({gate: 'order.dedup', ok: !isDuplicate, note: isDuplicate ? `order ${key} already seen -> duplicate` : 'new order -> continue'});\nif (isDuplicate) {\n  return [{json: {...base, decision: 'duplicate', data: {order_id: key, action: 'ignore'}, stats_delta: {orders_seen: 1, orders_duplicate: 1}, trace}}];\n}\ntrace.push({gate: 'order.route', ok: true, note: order.total >= 500 ? `total ${order.total} >= 500 -> notify_ops` : `total ${order.total} < 500 -> auto_fulfill`});\nif (order.total >= 500) {\n  return [{json: {...base, decision: 'flagged', data: {order_id: key, action: 'notify_ops', total: order.total}, stats_delta: {orders_seen: 1, orders_high_value: 1}, trace}}];\n}\nreturn [{json: {...base, decision: 'accepted', data: {order_id: key, action: 'auto_fulfill', total: order.total}, stats_delta: {orders_seen: 1, orders_accepted: 1}, trace}}];"
+      },
+      "id": "b2a00001-0000-4000-8000-000000000006",
+      "name": "Order: Dedup & Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all();"
+      },
+      "id": "b2a00001-0000-4000-8000-000000000007",
+      "name": "Return Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Kind?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kind?": {
+      "main": [
+        [
+          {
+            "node": "Order: Validate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lead: Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead: Validate": {
+      "main": [
+        [
+          {
+            "node": "Lead: Dedup, Score & Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead: Dedup, Score & Route": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order: Validate": {
+      "main": [
+        [
+          {
+            "node": "Order: Dedup & Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order: Dedup & Route": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
