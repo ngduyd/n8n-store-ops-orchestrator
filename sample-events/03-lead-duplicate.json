@@ -1,0 +1,10 @@
+{
+  "type": "lead",
+  "source": "facebook-ads",
+  "payload": {
+    "name": "Alex Tran",
+    "email": "alex.tran@example.com",
+    "message": "Following up again - still interested in the automation demo.",
+    "source": "facebook-ads"
+  }
+}

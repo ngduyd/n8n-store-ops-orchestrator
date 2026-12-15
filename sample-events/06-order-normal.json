@@ -1,0 +1,20 @@
+{
+  "type": "order",
+  "source": "storefront",
+  "payload": {
+    "order_id": "ORD-1001",
+    "customer": {
+      "name": "Sam Lee",
+      "email": "sam.lee@example.com"
+    },
+    "items": [
+      {
+        "sku": "MUG-01",
+        "qty": 2,
+        "price": 35
+      }
+    ],
+    "total": 70,
+    "currency": "USD"
+  }
+}

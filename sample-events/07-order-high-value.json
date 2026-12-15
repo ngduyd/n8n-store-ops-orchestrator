@@ -1,0 +1,20 @@
+{
+  "type": "order",
+  "source": "storefront",
+  "payload": {
+    "order_id": "ORD-1002",
+    "customer": {
+      "name": "Kim Park",
+      "email": "kim.park@example.com"
+    },
+    "items": [
+      {
+        "sku": "GRINDER-PRO",
+        "qty": 1,
+        "price": 780
+      }
+    ],
+    "total": 780,
+    "currency": "USD"
+  }
+}

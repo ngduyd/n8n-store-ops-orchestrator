@@ -1,0 +1,10 @@
+{
+  "type": "lead",
+  "source": "website-form",
+  "payload": {
+    "name": "Taylor Morgan",
+    "email": "taylor.morgan@example.com",
+    "message": "Just curious about what you do. No rush.",
+    "source": "website-form"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "type": "message",
+  "source": "inbox",
+  "payload": {
+    "from": "customer@example.com",
+    "subject": "Cannot access my account",
+    "body": "Hello, I reset my password twice but still cannot log in. This is blocking my work today. Please help."
+  }
+}

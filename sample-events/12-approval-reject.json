@@ -1,0 +1,8 @@
+{
+  "type": "approval",
+  "source": "ops",
+  "payload": {
+    "approval_id": "$APPROVAL_4",
+    "decision": "reject"
+  }
+}
