@@ -353,6 +353,51 @@ def checks_lead_order(h):
         check(o["trace"][-1]["gate"] == "order.validate" and o["trace"][-1]["ok"] is False, f"order invalid stops {err}")
 
 
+def checks_inbox(h):
+    status, s = h.post_webhook("/webhook/driver-inbox", env(sample("04-message-support.json")))
+    check(status == 200 and s["decision"] == "draft_queued", "message support draft_queued")
+    check(s["data"]["action"] == "create_draft_and_task" and s["data"]["intent"] == "support", "support action/intent")
+    check(s["data"]["urgency"] == "high", "support urgency")
+    check(s["approval"]["to"] == "customer@example.com", "support approval to")
+    check(s["approval"]["subject"] == "Re: Cannot access my account", "support approval subject")
+    check(bool(s["approval"].get("body")), "support approval body")
+    check(s["stats_delta"] == {"messages_seen": 1, "messages_support": 1, "approvals_queued": 1}, "support stats")
+    gates = [g["gate"] for g in s["trace"]]
+    want = ["triage.normalize", "triage.classify", "triage.route", "triage.result"]
+    positions = [gates.index(g) if g in gates else -1 for g in want]
+    check(all(p >= 0 for p in positions) and positions == sorted(positions), "support triage gates in order")
+
+    _, sp = h.post_webhook("/webhook/driver-inbox", env(sample("05-message-spam.json")))
+    check(sp["decision"] == "logged" and sp["data"]["action"] == "log_only" and sp["data"]["intent"] == "spam", "message spam logged")
+    check(sp["stats_delta"] == {"messages_seen": 1, "messages_spam": 1}, "spam stats")
+    check("approval" not in sp, "spam has no approval")
+
+    _, ld = h.post_webhook("/webhook/driver-inbox", env({"type": "message", "source": "test", "payload": {
+        "from": "prospect@example.com",
+        "subject": "Need automation for our sales leads",
+        "body": "Hi, we get leads from Facebook and our website but response is slow. Can you help us route leads to HubSpot and notify our sales team on Slack? We'd like to start this week.",
+    }}))
+    check(ld["data"]["intent"] == "lead" and ld["data"]["action"] == "create_draft_and_notify", "lead message intent/action")
+    check(ld["data"]["urgency"] == "high", "lead message urgency")
+    check(isinstance(ld.get("approval"), dict), "lead message approval")
+
+    _, bl = h.post_webhook("/webhook/driver-inbox", env({"type": "message", "source": "test", "payload": {
+        "from": "billing@example.com",
+        "subject": "Invoice question",
+        "body": "I was charged twice this month, please refund the duplicate payment.",
+    }}))
+    check(bl["data"]["intent"] == "billing" and bl["data"]["action"] == "create_draft_and_task", "billing message intent/action")
+    check(isinstance(bl.get("approval"), dict), "billing message approval")
+
+    _, ot = h.post_webhook("/webhook/driver-inbox", env({"type": "message", "source": "test", "payload": {
+        "from": "hi@example.com",
+        "subject": "Hello there",
+        "body": "Just saying hi.",
+    }}))
+    check(ot["decision"] == "logged" and ot["data"]["intent"] == "other", "other message logged")
+    check(ot["stats_delta"] == {"messages_seen": 1, "messages_other": 1}, "other stats")
+
+
 def scenario_subs(h):
     subs = []
     for filename, key in SUB_FILES:
@@ -369,6 +414,8 @@ def scenario_subs(h):
     keys = {key for key, _, _ in subs}
     if "lead-order" in keys:
         checks_lead_order(h)
+    if "inbox" in keys:
+        checks_inbox(h)
 
 
 SCENARIOS["subs"] = scenario_subs
