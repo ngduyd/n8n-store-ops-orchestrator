@@ -531,6 +531,121 @@ def scenario_subs(h):
 SCENARIOS["subs"] = scenario_subs
 
 
+def scenario_parent(h):
+    expect = {
+        "01-lead-hot.json": ("lead", "accepted"),
+        "02-lead-warm.json": ("lead", "draft_queued"),
+        "03-lead-duplicate.json": ("lead", "duplicate"),
+        "04-message-support.json": ("message", "draft_queued"),
+        "05-message-spam.json": ("message", "logged"),
+        "06-order-normal.json": ("order", "accepted"),
+        "07-order-high-value.json": ("order", "flagged"),
+        "08-feed-run-1.json": ("feed", "new_items"),
+        "09-feed-run-2.json": ("feed", "new_items"),
+        "10-feed-run-2-again.json": ("feed", "no_changes"),
+        "11-approval-approve.json": ("approval", "approved_simulated"),
+        "12-approval-reject.json": ("approval", "rejected"),
+        "13-report.json": ("report", "report_ready"),
+    }
+    subs = {}
+    for filename, key in SUB_FILES:
+        path = os.path.join(WORKFLOW_DIR, filename)
+        with open(path, encoding="utf-8") as f:
+            name = json.load(f)["name"]
+        wf_id, version_id = h.import_workflow(path)
+        h.activate(wf_id, version_id)
+        subs[key] = (wf_id, name)
+    links = {
+        "Execute: Lead & Order Router": subs["lead-order"],
+        "Execute: Inbox Triage": subs["inbox"],
+        "Execute: Feed Monitor": subs["feed"],
+        "Execute: Report & Approval": subs["report"],
+    }
+    parent_id, parent_version = h.import_workflow(
+        os.path.join(WORKFLOW_DIR, "store-ops-orchestrator.demo.json"), links=links
+    )
+    h.activate(parent_id, parent_version)
+    err_id, err_version = h.import_workflow(os.path.join(WORKFLOW_DIR, "error-handler.demo.json"))
+    h.activate(err_id, err_version)
+    approval_ids = {}
+
+    def send(name, subs=None):
+        raw = json.dumps(sample(name))
+        replacements = dict(approval_ids)
+        if subs:
+            replacements.update(subs)
+        for token, value in replacements.items():
+            raw = raw.replace(token, value)
+        return h.post_webhook("/webhook/store-ops", json.loads(raw))
+
+    results = {}
+    event_ids = []
+    for name in SAMPLES[:13]:
+        status, body = send(name)
+        typ, decision = expect[name]
+        results[name] = body
+        check(status == 200, f"{name} status 200")
+        check(body.get("ok") is True, f"{name} ok true")
+        check(body.get("type") == typ, f"{name} type {typ}")
+        check(body.get("decision") == decision, f"{name} decision {decision}")
+        trace = body.get("trace") or []
+        check(bool(trace) and trace[0].get("gate") == "intake", f"{name} trace starts intake")
+        check(bool(trace) and trace[-1].get("gate") == "aggregate" and trace[-1].get("ok") is True, f"{name} trace ends aggregate ok")
+        event_ids.append(body.get("event_id"))
+        if name == "02-lead-warm.json" and isinstance(body.get("approval_id"), str):
+            approval_ids["$APPROVAL_2"] = body["approval_id"]
+        if name == "04-message-support.json" and isinstance(body.get("approval_id"), str):
+            approval_ids["$APPROVAL_4"] = body["approval_id"]
+    check(len(set(event_ids)) == 13 and all(isinstance(e, str) and e for e in event_ids), "event ids unique across 13 events")
+
+    r01 = results["01-lead-hot.json"]
+    r02 = results["02-lead-warm.json"]
+    r03 = results["03-lead-duplicate.json"]
+    r04 = results["04-message-support.json"]
+    r05 = results["05-message-spam.json"]
+    r06 = results["06-order-normal.json"]
+    r07 = results["07-order-high-value.json"]
+    r08 = results["08-feed-run-1.json"]
+    r09 = results["09-feed-run-2.json"]
+    r10 = results["10-feed-run-2-again.json"]
+    r11 = results["11-approval-approve.json"]
+    r12 = results["12-approval-reject.json"]
+    r13 = results["13-report.json"]
+
+    check(r01["data"]["route"] == "hot" and r01["data"]["action"] == "notify_sales", "event1 hot route")
+    check(r02["approval"]["kind"] == "draft_reply" and isinstance(r02["approval_id"], str) and r02["approval_id"].startswith("ap_"), "event2 approval queued")
+    check([g["gate"] for g in r03["trace"]][-2:] == ["lead.dedup", "aggregate"] and r03["trace"][-2]["ok"] is False, "event3 stops at lead.dedup")
+    check(r04["data"]["intent"] == "support" and r04["data"]["action"] == "create_draft_and_task" and r04["data"]["urgency"] == "high", "event4 support triage")
+    check(r05["data"]["action"] == "log_only" and r05["data"]["intent"] == "spam", "event5 spam")
+    check(r06["data"]["action"] == "auto_fulfill" and r07["data"]["action"] == "notify_ops", "events 6-7 order routes")
+    check(r08["data"]["new_count"] == 2 and r09["data"]["new_count"] == 1 and r10["data"]["new_count"] == 0, "events 8-10 feed counts")
+    check(any(g["gate"] == "feed.result" and g["note"] == "all items DUPLICATE -> no alert" for g in r10["trace"]), "event10 feed.result note")
+    check(r11["data"]["sent"] is False and r11["data"]["status"] == "approved", "event11 approved simulated only")
+    check(r12["data"]["status"] == "rejected", "event12 rejected")
+    rep = r13["report"]
+    check(rep == r13["data"]["report"], "event13 report mirrors data.report")
+    check(rep["events_processed"] == 12, "report events_processed 12")
+    check(rep["stats"]["leads_seen"] == 3 and rep["stats"]["leads_hot"] == 1 and rep["stats"]["leads_warm"] == 1 and rep["stats"]["leads_duplicate"] == 1, "report lead stats")
+    check(rep["stats"]["messages_seen"] == 2 and rep["stats"]["messages_support"] == 1 and rep["stats"]["messages_spam"] == 1, "report message stats")
+    check(rep["stats"]["orders_seen"] == 2 and rep["stats"]["orders_accepted"] == 1 and rep["stats"]["orders_high_value"] == 1, "report order stats")
+    check(rep["stats"]["feed_runs"] == 3 and rep["stats"]["feed_items_new"] == 3, "report feed stats")
+    check(rep["stats"]["approvals_queued"] == 2 and rep["stats"]["approvals_approved"] == 1 and rep["stats"]["approvals_rejected"] == 1, "report approval stats")
+    check(rep["approvals"]["pending"] == 0 and sorted(rep["approvals"]["pending_ids"]) == [], "report pending 0")
+
+    s14, b14 = send("14-invalid-type.json")
+    check(s14 == 422 and b14["ok"] is False and b14["status"] == "invalid" and b14["errors"] == ["unknown_type"], "event14 422 invalid")
+    check(b14["trace"][0]["gate"] == "intake" and b14["trace"][0]["ok"] is False, "event14 intake trace")
+
+    check(send("01-lead-hot.json")[1]["decision"] == "duplicate", "repeat 01 duplicate")
+    check(send("06-order-normal.json")[1]["decision"] == "duplicate", "repeat 06 duplicate")
+    check(send("10-feed-run-2-again.json")[1]["decision"] == "no_changes", "repeat 10 no_changes")
+    rp = send("13-report.json")[1]["report"]["stats"]
+    check((rp["leads_seen"], rp["leads_duplicate"], rp["orders_seen"], rp["orders_duplicate"], rp["feed_runs"], rp["feed_items_new"]) == (4, 2, 3, 1, 4, 3), "repeat report totals")
+
+
+SCENARIOS["parent"] = scenario_parent
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="n8n store ops orchestrator assertion harness")
     parser.add_argument("--scenario", action="append", default=[])
